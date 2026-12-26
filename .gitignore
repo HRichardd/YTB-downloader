@@ -1,0 +1,49 @@
+# PyInstaller output and bundled executables. Keep src/*.spec in Git.
+/*.exe
+/_internal/
+/tools/downloader/
+/tools/*.exe
+/build/
+/dist/
+/src/build/
+/src/dist/
+
+# Local Python dependencies and caches
+/src/lib/
+/src/qt/
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Generated test screenshots, temporary media and logs
+/tests/*.png
+/tests/tmp*/
+/tests/测试 目录*/
+*.log
+
+# Download fragments and local media saved at the project root
+.yt-*/
+*.part
+*.part-Frag*
+*.ytdl
+/*.mp4
+/*.mkv
+/* - 封面.*
+
+# Local credentials and machine-specific files
+.env
+.env.*
+!.env.example
+cookies.txt
+*.cookies.txt
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+Desktop.ini
+/release/
