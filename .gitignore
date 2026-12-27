@@ -47,3 +47,7 @@ cookies.txt
 Thumbs.db
 Desktop.ini
 /release/
+
+# Optional private login files
+*cookie*.txt
+*Cookie*.txt

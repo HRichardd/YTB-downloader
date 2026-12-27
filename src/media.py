@@ -46,9 +46,11 @@ def canonical(url):
     return 'https://www.youtube.com/watch?v='+v
 
 class Canceled(Exception): pass
+class LoginRequired(RuntimeError): pass
 
 class Job:
-    def __init__(self, report=lambda *args:None):
+    def __init__(self, report=lambda *args:None, cookie_file=None):
+        self.cookie_file = cookie_file
         self.report = report
         self.stop = threading.Event()
     def check(self):
@@ -82,6 +84,8 @@ class Job:
             if p.returncode:
                 err.seek(0)
                 msg = err.read().decode('utf8','replace').strip()
+                if re.search(r"sign in to confirm|--cookies-from-browser|please sign in", msg, re.I):
+                    raise LoginRequired("YouTube 要求登录验证")
                 msg = re.sub(r'https?://\S+', '[链接]',msg)
                 raise RuntimeError(msg[-550:] or '任务失败，请检查文件、网络和可用空间')
             return out
@@ -91,8 +95,46 @@ def yt():
     return [YTD,'--ignore-config','--no-playlist','--js-runtimes','node','--encoding','utf-8',
             '--no-cache-dir','--socket-timeout','18','--retries','3','--no-warnings']
 
+def youtube(job,args,*options):
+    cmd = yt()
+    if not job.cookie_file:
+        return job.run(cmd+args,*options)
+    # yt-dlp updates the cookie jar. Never give it the user's original file.
+    with tempfile.TemporaryDirectory() as tmp:
+        jar = Path(tmp)/'session.txt'
+        try:
+            lines = Path(job.cookie_file).read_text(encoding='utf-8-sig').splitlines()
+        except (OSError,UnicodeError):
+            raise ValueError('登录文件无法读取，请重新选择 Netscape 格式的 cookies.txt。') from None
+        rows = []
+        for line in lines:
+            fields = line.removeprefix('#HttpOnly_').split('\t')
+            domain = fields[0].lower().lstrip('.')
+            if len(fields)==7 and (domain=='youtube.com' or domain.endswith('.youtube.com')):
+                rows.append(line)
+        if not rows:
+            raise ValueError('文件中没有 YouTube 登录记录，请选择 Netscape 格式的 cookies.txt。')
+        jar.write_text('# Netscape HTTP Cookie File\n'+'\n'.join(rows)+'\n',encoding='utf8')
+        return job.run(cmd+['--cookies',jar]+args,*options)
+
+def public_cover(job,url):
+    from urllib.parse import urlencode
+    job.check()
+    link=canonical(url)
+    video_id=link.split('=')[-1]
+    endpoint='https://www.youtube.com/oembed?'+urlencode({'url':link,'format':'json'})
+    try:
+        with urllib.request.urlopen(endpoint,timeout=12) as response:
+            title=json.load(response)['title']
+    except (OSError,ValueError,KeyError):
+        raise ValueError('无法取得公开封面，请检查视频地址和网络。') from None
+    job.check()
+    return {'title':title,'id':video_id,'cover_only':True,'thumbnails':[
+        {'url':f'https://i.ytimg.com/vi/{video_id}/{key}.jpg'}
+        for key in ('mqdefault','hqdefault','sddefault','maxresdefault')]}
+
 def parse(job, url):
-    data = json.loads(job.run(yt()+['-J',canonical(url)]))
+    data = json.loads(youtube(job,['-J',canonical(url)]))
     if data.get('live_status') in ('is_live','is_upcoming'): raise ValueError('请等待直播结束并生成回放')
     return data
 
@@ -134,7 +176,7 @@ def picture(job, items, index):
             with urllib.request.urlopen(items[i]['url'],timeout=8) as r: raw = r.read(16000000)
             im = Image.open(BytesIO(raw))
             im.load()
-            if im.width<=120 and ((items[i].get('width') or 0)>120 or 'maxres' in items[i]['url']): continue
+            if im.width<=120 and ((items[i].get('width') or 0)>120 or any(k in items[i]['url'] for k in ('maxres','sddefault','hqdefault','mqdefault'))): continue
             return i, raw, im.format.lower().replace('jpeg','jpg'), im.size
         except (OSError,ValueError): continue
     raise ValueError('封面加载失败，请尝试其他尺寸或重新解析')
@@ -227,7 +269,7 @@ def download(job,data,v,a,path):
                     _,perc,speed,eta = line.split('|')
                     job.report(f'{label}   {perc.strip()}   {speed.strip()}   剩余 {eta.strip()}',
                                int(float(perc.strip(' %'))) if '%' in perc else 0)
-            job.run(yt()+['--load-info-json',meta,'-f',f['format_id'],'--newline','--progress',
+            youtube(job,['--load-info-json',meta,'-f',f['format_id'],'--newline','--progress',
                          '--no-color','--progress-delta','0.25','--progress-template',
                          'download:STATE|%(progress._percent_str)s|%(progress._speed_str)s|%(progress._eta_str)s',
                          '--no-overwrites','-o',filename],on_line,folder)

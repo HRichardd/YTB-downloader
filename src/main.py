@@ -68,7 +68,9 @@ class Window(QWidget):
         self.link=QLineEdit()
         self.link.setPlaceholderText('粘贴 YouTube 视频、直播回放或 Shorts 链接')
         self.resolve=button('解析链接',self.parse,True)
-        line=row(self.link,self.resolve)
+        self.cookie_file=None
+        self.auth=button('登录选项',self.login_options)
+        line=row(self.link,self.auth,self.resolve)
         line.setContentsMargins(0,0,0,0)
         self.addr.setLayout(line)
         self.root.addWidget(self.addr)
@@ -274,7 +276,7 @@ class Window(QWidget):
     def run(self,label,fn,callback=None):
         if self.task: return
         self.out=None
-        self.task=m.Job(self.progress.emit)
+        self.task=m.Job(self.progress.emit,self.cookie_file)
         self.callback=callback
         self.update_progress(label,-1)
         self.refresh()
@@ -311,7 +313,140 @@ class Window(QWidget):
         except Exception as e: self.error(e)
         self.refresh()
 
+    def login_options(self,required=False):
+        dialog=QDialog(self)
+        dialog.setWindowTitle('YouTube 登录帮助')
+        dialog.setMinimumWidth(605)
+        layout=QVBoxLayout(dialog)
+        layout.setContentsMargins(24,20,24,20)
+        layout.setSpacing(12)
+        title=QLabel('YouTube 要求验证' if required else '如何使用登录文件')
+        title.setObjectName('title')
+        layout.addLayout(row(title,1,'已选择文件 · 尚未验证' if self.cookie_file else '当前为匿名访问'))
+        info=QLabel('只在需要时使用自己的登录文件。文件可用于访问账号，请勿分享或上传。')
+        info.setWordWrap(True)
+        layout.addWidget(info)
+        tabs=QTabBar()
+        tabs.addTab('① 新设备 · 安装扩展')
+        tabs.addTab('② 使用扩展 · 导出登录文件')
+        layout.addWidget(tabs)
+        pages=QStackedWidget()
+        layout.addWidget(pages)
+        tabs.currentChanged.connect(pages.setCurrentIndex)
+        def page():
+            w=QWidget()
+            pages.addWidget(w)
+            content=QVBoxLayout(w)
+            content.setContentsMargins(0,4,0,4)
+            content.setSpacing(10)
+            return content
+        content=page()
+        def step(n,title,body):
+            label=QLabel(f'<b>{n}　{title}</b>')
+            content.addWidget(label)
+            detail=QLabel(body)
+            detail.setWordWrap(True)
+            detail.setContentsMargins(28,0,0,0)
+            content.addWidget(detail)
+        def helper(text,fn):
+            btn=button(text,fn)
+            btn.setAutoDefault(False)
+            return btn
+        def copy_button(label,value):
+            def copy_value():
+                QApplication.clipboard().setText(value)
+                btn.setText('已复制 ✓')
+                QTimer.singleShot(1800,btn,lambda:btn.setText(label))
+            btn=helper(label,copy_value)
+            return btn
+        store_url='https://chromewebstore.google.com/detail/get-cookiestxt-locally/cclelndahbckbenkjhflpdbgdldlbecc'
+        def open_store():
+            try: os.startfile(store_url)
+            except OSError: QMessageBox.warning(dialog,'无法打开商店','请复制商店地址，在 Chrome 或 Edge 普通窗口中打开。')
+        step(1,'在普通窗口安装 Get cookies.txt LOCALLY',
+             '确认完整名称包含 LOCALLY，检查权限后点「添加至 Chrome」→「添加扩展程序」。Edge 如有提示，先允许来自其他商店的扩展。')
+        content.addLayout(row(helper('打开 Chrome 应用商店',open_store),copy_button('复制商店地址',store_url),1))
+        step(2,'允许扩展在无痕窗口运行',
+             '复制对应浏览器的管理地址，粘贴到普通窗口地址栏并回车。找到扩展 →「详情」→ 开启「在无痕模式下启用」或「允许在 InPrivate 中运行」。')
+        content.addLayout(row(copy_button('复制 Chrome 管理地址','chrome://extensions/'),
+                              copy_button('复制 Edge 管理地址','edge://extensions/'),1))
+        step(3,'确认扩展可用',
+             '按 Ctrl + Shift + N 打开无痕窗口，点工具栏的拼图图标，确认能找到该扩展。若列表里没有，请检查上一步的开关并重新打开无痕窗口。')
+        content.addStretch()
+        content.addLayout(row(1,helper('下一步  →  导出登录文件',lambda:tabs.setCurrentIndex(1))))
+        content=page()
+        step(1,'在无痕窗口登录 YouTube',
+             'Chrome 或 Edge 按 Ctrl + Shift + N。只保留一个无痕标签页，在其中登录自己的账号。')
+        step(2,'复制地址，回到刚才的同一个标签页',
+             '按 Ctrl + L 选中地址栏，再按 Ctrl + V 和回车。看到一页纯文字就可以了，无需下载该页面。')
+        url='https://www.youtube.com/robots.txt'
+        address=QLineEdit(url)
+        address.setReadOnly(True)
+        def copy_url():
+            QApplication.clipboard().setText(url)
+            copy.setText('已复制 ✓')
+        copy=button('复制地址',copy_url,True)
+        content.addLayout(row(address,copy))
+        why=QLabel('为什么要换页？停留在视频页时，YouTube 可能更新登录信息。切到这个静态页面有助于减少导出后失效的情况。')
+        why.setWordWrap(True)
+        content.addWidget(why)
+        step(3,'点拼图图标 → Get cookies.txt LOCALLY',
+             '在刚才的纯文字页面打开扩展，确认当前站点为 youtube.com，格式选 Netscape。点 Export（导出当前站点），不要选 Export All（全部站点）或 JSON。')
+        step(4,'找到下载的 .txt 文件，再回到这里',
+             '按 Ctrl + J 查看下载记录。保存后关闭无痕窗口，点下方「选择登录文件」，选中该文件后重新解析。使用账号存在风险，登录不保证成功。')
+        content.addStretch()
+        if self.cookie_file: tabs.setCurrentIndex(1)
+        choice=None
+        def choose(action):
+            nonlocal choice
+            choice=action
+            dialog.accept()
+        def action(label,key,primary=False):
+            btn=button(label,lambda:choose(key),primary)
+            btn.setAutoDefault(False)
+            return btn
+        copy.setAutoDefault(False)
+        browse,cover,clear,select='browse','cover','clear','select'
+        actions=[]
+        if self.link.text().strip():
+            actions.append(action('查看原视频',browse))
+            if required: actions.append(action('只取封面',cover))
+        if self.cookie_file: actions.append(action('停用登录',clear))
+        actions.extend([1,action('关闭',None),action('更换文件' if self.cookie_file else '选择登录文件',select,True)])
+        layout.addLayout(row(*actions))
+        dialog.exec()
+        if not choice: return
+        if choice==browse:
+            try: os.startfile(m.canonical(self.link.text().strip()))
+            except Exception as e: self.error(e)
+            return
+        if choice==cover:
+            self.tabs.setCurrentIndex(1)
+            self.fetch_public_cover()
+            return
+        if choice==clear:
+            self.cookie_file=None
+        elif choice==select:
+            path,_=QFileDialog.getOpenFileName(self,'选择自己的 YouTube 登录文件','','Netscape Cookies (*.txt);;所有文件 (*)')
+            if not path: return
+            self.cookie_file=path
+        self.auth.setText('登录文件已启用' if self.cookie_file else '登录选项')
+        self.reset()
+        self.update_progress('登录文件已启用，请重新解析' if self.cookie_file else '已切换到匿名访问',0)
+
+    def fetch_public_cover(self):
+        url=self.link.text().strip()
+        self.reset()
+        self.run('正在获取公开封面…',lambda j:m.public_cover(j,url),self.parsed)
+
     def error(self,e):
+        if isinstance(e,m.LoginRequired):
+            if self.tabs.currentIndex()==1 and not self.data:
+                self.fetch_public_cover()
+                return
+            self.update_progress('YouTube 要求登录验证，请检查登录选项',0)
+            self.login_options(True)
+            return
         self.update_progress('未完成，请检查后重试',0)
         msg=str(e)
         if '403' in msg: msg='媒体链接失效或访问受限，请重新解析。\n'+msg
@@ -335,6 +470,7 @@ class Window(QWidget):
     def parsed(self,data):
         self.data=data
         self.title.setText(data['title']+'\n\n'+m.duration(data.get('duration')))
+        if data.get('cover_only'): self.title.setText(data['title']+'\n仅获取了封面。请重新解析以获取画质。')
         self.videos,self.audios=m.formats(data)
         self.images=m.covers(data)
         for a in self.audios:
